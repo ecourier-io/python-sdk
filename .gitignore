@@ -1,0 +1,10 @@
+AGENTS.md
+CLAUDE.md
+REVIEW.md
+BUILD-REPORT.md
+.venv/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+__pycache__/
+dist/
