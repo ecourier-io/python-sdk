@@ -16,7 +16,7 @@ We confirm that we have your report, and tell you what we find. Please give us t
 
 ## Supported versions
 
-Security fixes are made in the latest released version. Upgrade to it before you report, where you can. A release that fixes a security problem says so in [CHANGELOG.md](CHANGELOG.md), under `Security`.
+Security fixes are made in the latest released version. Upgrade to it before you report, where you can. A release that fixes a security problem says so in its notes, under [Releases](https://github.com/utecca/ecourier-python-sdk/releases).
 
 ## What this covers
 

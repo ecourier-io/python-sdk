@@ -31,7 +31,7 @@ classifiers = [
 Documentation = "https://docs.ecourier.io/"
 Repository = "https://github.com/utecca/ecourier-python-sdk"
 Issues = "https://github.com/utecca/ecourier-python-sdk/issues"
-Changelog = "https://github.com/utecca/ecourier-python-sdk/blob/master/CHANGELOG.md"
+"Release notes" = "https://github.com/utecca/ecourier-python-sdk/releases"
 
 [dependency-groups]
 dev = ["ruff", "mypy", "pytest", "pyyaml", "types-pyyaml", "build", "uv_build>=0.13,<0.14"]
