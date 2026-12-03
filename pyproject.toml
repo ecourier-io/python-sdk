@@ -1,0 +1,55 @@
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "ecourier"
+version = "0.0.0"
+description = "Synchronous Python client for the eCourier API"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1"]
+license = "MIT"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "eCourier ApS" }]
+keywords = ["ecourier", "peppol", "nemhandel", "e-invoicing", "invoice", "credit-note", "ubl"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Office/Business :: Financial :: Accounting",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Documentation = "https://docs.ecourier.io/"
+Repository = "https://github.com/ecourier-io/python-sdk"
+Issues = "https://github.com/ecourier-io/python-sdk/issues"
+"Release notes" = "https://github.com/ecourier-io/python-sdk/releases"
+
+[dependency-groups]
+dev = ["ruff", "mypy", "pytest", "pyyaml", "types-pyyaml", "build", "uv_build>=0.13,<0.14"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "D", "B", "UP", "SIM", "C4", "PIE", "PERF", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src", "tests"]
