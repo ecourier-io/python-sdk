@@ -4,8 +4,9 @@ import copy
 import hmac
 import json
 import pickle
+import traceback
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler
 from typing import cast
@@ -71,6 +72,7 @@ def _invoice(line: sdk.InvoiceLineData) -> sdk.InvoiceDocumentData:
         (410, sdk.GoneError),
         (422, sdk.ValidationError),
         (424, sdk.FailedDependencyError),
+        (429, sdk.RateLimitExceededError),
         (500, sdk.EcourierError),
     ],
 )
@@ -89,17 +91,49 @@ def test_caller_can_construct_a_validation_error() -> None:
     assert error.errors == {"name": ["blank"]} and error.error_code is None
 
 
-def test_caller_can_construct_an_invalid_response_error() -> None:
-    """An InvalidResponseError made by a caller has the message and response it was given."""
+def test_caller_can_construct_a_rate_limit_error() -> None:
+    """A RateLimitExceededError made by a caller has what the headers of its response say."""
+    headers = {
+        "Retry-After": "42",
+        "X-RateLimit-Limit": "300",
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": "1796979642",
+    }
+    error = sdk.RateLimitExceededError("slow down", response=httpx.Response(429, headers=headers))
+    assert (error.retry_after, error.limit, error.remaining) == (42, 300, 0)
+    assert error.resets_at == datetime(2026, 12, 11, 9, 0, 42, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("seconds", ["1" * 5000, "99999999999999999"])
+def test_reset_time_a_datetime_cannot_hold_is_empty(seconds: str) -> None:
+    """A reset time in digits that Python cannot read as a time leaves resets_at None."""
+    response = httpx.Response(429, headers={"X-RateLimit-Reset": seconds})
+    assert sdk.RateLimitExceededError("slow down", response=response).resets_at is None
+
+
+def test_caller_can_construct_an_unexpected_response_error() -> None:
+    """An UnexpectedResponseError made by a caller has the message and response it was given."""
     response = httpx.Response(200)
-    error = sdk.InvalidResponseError("invalid", response=response)
-    assert error.response is response and str(error) == error.message == "invalid"
+    error = sdk.UnexpectedResponseError("unreadable", response=response)
+    assert error.response is response and str(error) == error.message == "unreadable"
 
 
 def test_caller_can_construct_a_missing_response_field_error() -> None:
-    """A MissingResponseFieldError made by a caller names the data class and field it was given."""
-    error = sdk.MissingResponseFieldError("CompanyData", "name")
-    assert error.data_class == "CompanyData" and error.field == "name"
+    """A MissingResponseFieldError made by a caller has the names and response it was given."""
+    response = httpx.Response(200)
+    error = sdk.MissingResponseFieldError("CompanyData", "name", response=response)
+    assert isinstance(error, sdk.UnexpectedResponseError)
+    assert (error.data_class, error.field) == ("CompanyData", "name")
+    assert error.response is response and "CompanyData" in error.message
+
+
+def test_caller_can_construct_an_invalid_response_field_error() -> None:
+    """An InvalidResponseFieldError made by a caller has the names and response it was given."""
+    response = httpx.Response(200)
+    error = sdk.InvalidResponseFieldError("CompanyData", "name", response=response)
+    assert isinstance(error, sdk.UnexpectedResponseError)
+    assert (error.data_class, error.field) == ("CompanyData", "name")
+    assert error.response is response and "CompanyData" in error.message
 
 
 def test_caller_can_construct_a_network_error() -> None:
@@ -126,16 +160,28 @@ def _members(error: Exception) -> dict[str, object]:
         lambda: sdk.ValidationError(
             "invalid", response=httpx.Response(422, content=b"{}"), errors={"name": ["blank"]}
         ),
-        lambda: sdk.InvalidResponseError("unreadable", response=httpx.Response(200, content=b"{")),
-        lambda: sdk.MissingResponseFieldError("CompanyData", "name"),
+        lambda: sdk.RateLimitExceededError(
+            "slow down", response=httpx.Response(429, headers={"Retry-After": "42"})
+        ),
+        lambda: sdk.UnexpectedResponseError(
+            "unreadable", response=httpx.Response(200, content=b"{")
+        ),
+        lambda: sdk.MissingResponseFieldError(
+            "CompanyData", "name", response=httpx.Response(200, content=b"{}")
+        ),
+        lambda: sdk.InvalidResponseFieldError(
+            "CompanyData", "name", response=httpx.Response(200, content=b'{"name":7}')
+        ),
         lambda: sdk.NetworkError("unavailable"),
     ],
     ids=[
         "an error the API raised",
         "EcourierError",
         "ValidationError",
-        "InvalidResponseError",
+        "RateLimitExceededError",
+        "UnexpectedResponseError",
         "MissingResponseFieldError",
+        "InvalidResponseFieldError",
         "NetworkError",
     ],
 )
@@ -184,7 +230,7 @@ def test_response_nested_beyond_the_parser_is_an_unreadable_body() -> None:
     with (
         local_server(answer(200, _NESTED)) as url,
         sdk.EcourierClient("key", base_url=url) as client,
-        pytest.raises(sdk.InvalidResponseError),
+        pytest.raises(sdk.UnexpectedResponseError),
     ):
         client.companies.find("company")
 
@@ -211,7 +257,7 @@ def test_response_with_a_number_that_is_not_finite_is_an_unreadable_body() -> No
     with (
         local_server(answer(200, b'{"id":NaN}')) as url,
         sdk.EcourierClient("key", base_url=url) as client,
-        pytest.raises(sdk.InvalidResponseError),
+        pytest.raises(sdk.UnexpectedResponseError),
     ):
         client.companies.find("company")
 
@@ -225,24 +271,36 @@ def test_request_body_nested_beyond_the_encoder_is_refused() -> None:
         client.request("POST", "report", json=nested)
 
 
+def test_page_that_is_no_object_is_an_unreadable_body() -> None:
+    """A page whose body is JSON, and not an object, cannot be read as a page."""
+    with (
+        local_server(answer(200, b"[]")) as url,
+        sdk.EcourierClient("key", base_url=url) as client,
+        pytest.raises(sdk.UnexpectedResponseError) as caught,
+    ):
+        list(client.companies.list())
+    assert type(caught.value) is sdk.UnexpectedResponseError
+
+
 @pytest.mark.parametrize(
-    "content",
+    ("content", "field"),
     [
-        b"[]",
-        b'{"data":{},"meta":{"last_page":1}}',
-        b'{"data":[],"meta":[]}',
-        b'{"data":[],"meta":{"last_page":"1"}}',
-        b'{"data":[],"meta":{"last_page":true}}',
+        (b'{"data":{},"meta":{"last_page":1}}', "data"),
+        (b'{"data":[7],"meta":{"last_page":1}}', "data"),
+        (b'{"data":[],"meta":[]}', "meta"),
+        (b'{"data":[],"meta":{"last_page":"1"}}', "meta.last_page"),
+        (b'{"data":[],"meta":{"last_page":true}}', "meta.last_page"),
     ],
 )
-def test_page_of_another_shape_is_an_unreadable_body(content: bytes) -> None:
-    """A page that is no object, or holds a value of the wrong type, cannot be read."""
+def test_part_of_a_page_of_the_wrong_type_is_named_by_its_place(content: bytes, field: str) -> None:
+    """A part of a page that is not of its type raises the error for a field, naming the part."""
     with (
         local_server(answer(200, content)) as url,
         sdk.EcourierClient("key", base_url=url) as client,
-        pytest.raises(sdk.InvalidResponseError),
+        pytest.raises(sdk.InvalidResponseFieldError) as caught,
     ):
         list(client.companies.list())
+    assert (caught.value.data_class, caught.value.field) == ("Page", field)
 
 
 def test_paginator_iterates_as_its_items() -> None:
@@ -304,20 +362,40 @@ def test_validation_without_field_errors(content: bytes) -> None:
         assert raised.value.errors == {}
 
 
-def test_json_parser_error_is_chained_without_body_in_message() -> None:
-    """An invalid successful body is inspectable without quoting it in the error message."""
+def _unreadable(content: bytes) -> sdk.UnexpectedResponseError:
+    with (
+        local_server(answer(200, content)) as url,
+        sdk.EcourierClient("key", base_url=url) as client,
+        pytest.raises(sdk.UnexpectedResponseError) as raised,
+    ):
+        client.companies.find("company")
+    return raised.value
 
-    def reply(handler: BaseHTTPRequestHandler) -> None:
-        handler.send_response(200)
-        handler.send_header("Content-Length", "8")
-        handler.end_headers()
-        handler.wfile.write(b"sensitive"[:8])
 
-    with local_server(reply) as url, sdk.EcourierClient("key", base_url=url) as client:
-        with pytest.raises(sdk.InvalidResponseError) as raised:
-            client.companies.find("company")
-        assert isinstance(raised.value.__cause__, json.JSONDecodeError)
-        assert "sensitiv" not in raised.value.message
+def test_malformed_json_has_the_parser_error_with_its_position_as_cause() -> None:
+    """A body that is not JSON keeps the parser's error, with the line and the place it gives."""
+    content = b'{\n  "name": "zq-sensitive", stops here\n}'
+    error = _unreadable(content)
+    cause = error.__cause__
+    assert isinstance(cause, json.JSONDecodeError)
+    # The parser stops at the word that is no JSON, on the second line.
+    assert (cause.lineno, cause.pos) == (2, content.index(b"stops"))
+    # What a log prints for the error, with its cause, has nothing of the body.
+    assert "zq-sensitive" not in "".join(traceback.format_exception(error))
+    assert error.response.content == content
+
+
+def test_bytes_that_are_not_text_have_a_cause_with_the_position_and_not_the_byte() -> None:
+    """A body that is not UTF-8 has the codec's error as cause, without the byte it would quote."""
+    # Python's codec names the byte it could not read in its message, and keeps the whole body.
+    content = b'{"name": "zq-sensitive \xfe"}'
+    error = _unreadable(content)
+    cause = error.__cause__
+    assert isinstance(cause, UnicodeDecodeError)
+    assert (cause.start, cause.object) == (content.index(b"\xfe"), b"")
+    formatted = "".join(traceback.format_exception(error))
+    assert "zq-sensitive" not in formatted and "0xfe" not in formatted
+    assert error.response.content == content
 
 
 @pytest.mark.parametrize("form", [str, repr])
@@ -346,15 +424,16 @@ def test_refused_path_parameter_is_named() -> None:
         client.lookup.find_participant(sdk.Channel.PEPPOL, sdk.IdentifierScheme.GLN, "..")
 
 
-def test_response_value_of_the_wrong_type_is_named_by_its_model() -> None:
-    """The message for a value a response cannot hold has the model beside the field."""
-    content = b'{"data":[{"id":"company","name":7}],"meta":{"last_page":1}}'
+def test_response_value_of_the_wrong_type_is_named_and_not_quoted() -> None:
+    """The message for a value a response cannot hold has the model and the field, and no value."""
+    content = b'{"data":[{"id":"company","name":73190255}],"meta":{"last_page":1}}'
     with (
         local_server(answer(200, content)) as url,
         sdk.EcourierClient("key", base_url=url) as client,
-        pytest.raises(sdk.InvalidResponseError, match=r"CompanyListItemData\.name"),
+        pytest.raises(sdk.InvalidResponseFieldError) as caught,
     ):
         list(client.companies.list())
+    assert caught.value.message == "Invalid value in CompanyListItemData field name."
 
 
 def test_value_that_is_not_json_is_refused_before_a_request() -> None:
@@ -395,7 +474,7 @@ def test_key_that_is_not_a_string_is_refused_by_the_path_of_its_dict() -> None:
 
 def test_field_is_written_under_its_name_on_the_wire() -> None:
     """A field whose JSON name is not its Python name is written under the JSON name."""
-    # No request has such a field today, so nothing public shows this. A response has four, and
+    # No request has such a field today, so nothing public shows this. A response has some, and
     # the writer is asked for one of those here, as it would be for a request model.
     entry = sdk.ParticipantLookupData(
         channel=sdk.Channel.PEPPOL,
@@ -405,6 +484,11 @@ def test_field_is_written_under_its_name_on_the_wire() -> None:
         registration_date="2026-01-01",
         org_no="12345678",
         registry_url="https://example.org/registry",
+        geo_info=None,
+        additional_info=None,
+        websites=[],
+        contacts=[],
+        document_types=[],
     )
     written = _writing.model_value(entry, sdk.ParticipantLookupData, "entry")
     assert isinstance(written, dict) and written["entityName"] == "Acme A/S"

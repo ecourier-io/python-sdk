@@ -39,6 +39,27 @@ def client_that_sends_nothing() -> Generator[sdk.EcourierClient]:
         send.assert_not_called()
 
 
+def sent(call: Callable[[sdk.EcourierClient], object]) -> tuple[str, bytes]:
+    """Make a call against a server that keeps its request, and return the type and the body.
+
+    The server answers 500, so the call ends with the error for it, and has no result to read.
+    """
+    kept: list[tuple[str, bytes]] = []
+
+    def reply(handler: BaseHTTPRequestHandler) -> None:
+        body = handler.rfile.read(int(handler.headers["Content-Length"]))
+        kept.append((handler.headers["Content-Type"], body))
+        answer(500, b"")(handler)
+
+    with (
+        local_server(reply) as url,
+        sdk.EcourierClient("key", base_url=url) as client,
+        suppress(sdk.EcourierError),
+    ):
+        call(client)
+    return kept[0]
+
+
 @contextmanager
 def local_server(reply: Callable[[BaseHTTPRequestHandler], None]) -> Generator[str]:
     """Run a local server with a caller-provided reply for each request."""
@@ -55,6 +76,8 @@ def local_server(reply: Callable[[BaseHTTPRequestHandler], None]) -> Generator[s
 
         def do_GET(self) -> None:
             reply(self)
+
+        do_POST = do_PATCH = do_GET
 
         def log_message(self, format: str, *args: object) -> None:
             pass

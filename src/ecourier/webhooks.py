@@ -41,6 +41,12 @@ class WebhookEvent:
     Delivery is retried on failure (non-2xx response or timeout) up to 4 times, with increasing
     delays between attempts: 30 seconds, 5 minutes, then 30 minutes. If all attempts fail, the
     event is marked as failed and no further retries occur.
+
+    While deliveries to a webhook keep failing, with no successful delivery in between, the team
+    owners are emailed at most every 6 hours with the number of failed deliveries since the last
+    successful one. If the webhook is still failing after 10 of these emails, it is paused and the
+    owners are notified. A successful delivery resets this. A paused webhook receives no new
+    events until it is resumed in the eCourier portal.
     """
 
     event_id: str
@@ -147,11 +153,11 @@ class WebhookEventFactory:
             event = WebhookEventType(event_name)
         except ValueError:
             event = WebhookEventType.UNKNOWN
-        envelope = decode(WebhookEvent, {**data, "event": event.value}, older=True)
+        envelope = decode(WebhookEvent, {**data, "event": event.value})
         payload = data.get("payload")
         if event is WebhookEventType.UNKNOWN:
             return UnknownWebhook(**vars(envelope), event_name=event_name, payload=payload)
-        if not isinstance(payload, dict) or not isinstance(payload.get("document"), dict):
+        document = payload.get("document") if isinstance(payload, dict) else None
+        if not isinstance(document, dict):
             raise ValueError("Expected a document in the webhook payload.")
-        document = decode(DocumentData, payload["document"], older=True)
-        return DocumentWebhook(**vars(envelope), document=document)
+        return DocumentWebhook(**vars(envelope), document=decode(DocumentData, document))

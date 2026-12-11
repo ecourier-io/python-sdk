@@ -57,9 +57,11 @@ _ERRORS: dict[type[Exception], str] = {
     sdk.GoneError: "gone",
     sdk.ValidationError: "validation",
     sdk.FailedDependencyError: "failed_dependency",
+    sdk.RateLimitExceededError: "rate_limit_exceeded",
     sdk.NetworkError: "network",
+    sdk.UnexpectedResponseError: "unexpected_response",
     sdk.MissingResponseFieldError: "missing_response_field",
-    sdk.InvalidResponseError: "invalid_response",
+    sdk.InvalidResponseFieldError: "invalid_response_field",
     ValueError: "invalid_argument",
 }
 
@@ -89,7 +91,8 @@ def _validate(fixture: Record) -> None:
     if "error" in fixture["expect"]:
         keys(
             fixture["expect"]["error"],
-            "type status code message fields response dataClass field",
+            "type status code message fields response dataClass field "
+            "retryAfter limit remaining resetsAt",
             "expect.error",
         )
 

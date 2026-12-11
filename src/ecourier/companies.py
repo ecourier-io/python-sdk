@@ -6,7 +6,7 @@ import httpx
 
 from ._reading import read
 from ._transport import Transport, segment
-from ._writing import filters
+from ._writing import filters, required, text
 from .companies_models import (
     CompanyData,
     CompanyListItemData,
@@ -166,11 +166,12 @@ class CompaniesResource:
         Returns:
             The company with its authorisation marked signed, as CompanyData.
         """
+        signer = required(data, "data").signer
         files: dict[str, tuple[str | None, bytes | str]] = {
             "pdf": ("authorisation.pdf", data.pdf),
-            "signer[first_name]": (None, data.signer.first_name),
-            "signer[last_name]": (None, data.signer.last_name),
-            "signer[title]": (None, data.signer.title),
+            "signer[first_name]": (None, text(signer.first_name, "data.signer.first_name")),
+            "signer[last_name]": (None, text(signer.last_name, "data.signer.last_name")),
+            "signer[title]": (None, text(signer.title, "data.signer.title")),
         }
         return read(
             CompanyData,

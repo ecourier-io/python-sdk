@@ -44,11 +44,13 @@ from .errors import EcourierError as EcourierError
 from .errors import FailedDependencyError as FailedDependencyError
 from .errors import ForbiddenError as ForbiddenError
 from .errors import GoneError as GoneError
-from .errors import InvalidResponseError as InvalidResponseError
+from .errors import InvalidResponseFieldError as InvalidResponseFieldError
 from .errors import MissingResponseFieldError as MissingResponseFieldError
 from .errors import NetworkError as NetworkError
 from .errors import NotFoundError as NotFoundError
 from .errors import PaymentRequiredError as PaymentRequiredError
+from .errors import RateLimitExceededError as RateLimitExceededError
+from .errors import UnexpectedResponseError as UnexpectedResponseError
 from .errors import ValidationError as ValidationError
 from .invoice_models import InvoiceContactData as InvoiceContactData
 from .invoice_models import InvoiceDocumentData as InvoiceDocumentData
@@ -63,7 +65,12 @@ from .invoice_models import InvoiceTotalsData as InvoiceTotalsData
 from .invoice_models import ParticipantIdentifier as ParticipantIdentifier
 from .invoice_models import SimplifiedAddressData as SimplifiedAddressData
 from .lookup import LookupResource as LookupResource
+from .lookup_models import ParticipantLookupContactData as ParticipantLookupContactData
 from .lookup_models import ParticipantLookupData as ParticipantLookupData
+from .lookup_models import (
+    ParticipantLookupDocumentTypeData as ParticipantLookupDocumentTypeData,
+)
+from .lookup_models import ParticipantLookupProfileData as ParticipantLookupProfileData
 from .pagination import EcourierPaginator as EcourierPaginator
 from .pagination import Page as Page
 from .participant_models import CreateParticipantData as CreateParticipantData
@@ -115,7 +122,7 @@ __all__ = [
     "ForbiddenError",
     "GoneError",
     "IdentifierScheme",
-    "InvalidResponseError",
+    "InvalidResponseFieldError",
     "InvoiceContactData",
     "InvoiceDocumentData",
     "InvoiceDocumentReferenceData",
@@ -139,10 +146,14 @@ __all__ = [
     "ParticipantCompanyData",
     "ParticipantData",
     "ParticipantIdentifier",
+    "ParticipantLookupContactData",
     "ParticipantLookupData",
+    "ParticipantLookupDocumentTypeData",
+    "ParticipantLookupProfileData",
     "ParticipantsResource",
     "PaymentMeansCode",
     "PaymentRequiredError",
+    "RateLimitExceededError",
     "SendDocumentData",
     "SimplifiedAddressData",
     "SubmissionFormat",
@@ -150,6 +161,7 @@ __all__ = [
     "TaxCategoryCode",
     "UNDEFINED",
     "Undefined",
+    "UnexpectedResponseError",
     "UnknownWebhook",
     "UpdateCompanyData",
     "UpdateParticipantData",

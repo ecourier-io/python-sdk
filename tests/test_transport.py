@@ -61,7 +61,16 @@ def test_plain_http_is_accepted_for_loopback(host: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "host", ["example.org", "localhost.example.org", "127.0.0.0", "128.0.0.1", "0.0.0.0", "[::2]"]
+    "host",
+    [
+        "example.org",
+        "localhost.example.org",
+        "127.0.0.1.example.org",
+        "127.0.0.0",
+        "128.0.0.1",
+        "0.0.0.0",
+        "[::2]",
+    ],
 )
 def test_plain_http_is_refused_outside_loopback(host: str) -> None:
     """An unencrypted endpoint is refused for a host that is not loopback."""
@@ -246,6 +255,7 @@ def test_network_error_for_a_timeout_reads_unlike_one_for_a_refused_connection()
     ):
         client.companies.find("company")
     assert timed_out.value.message != refused.value.message
+    assert "Timeout" in timed_out.value.message
 
 
 def test_call_waits_for_a_free_connection_no_longer_than_to_connect() -> None:
@@ -403,6 +413,30 @@ def test_stream_is_not_cut_off_by_the_request_timeout() -> None:
         client.documents.content_as_xml("document") as stream,
     ):
         assert b"".join(stream) == b"b" * 8
+
+
+def test_stream_that_sends_nothing_ends_after_the_request_timeout() -> None:
+    """A download whose server goes quiet ends the caller's read with the timeout of HTTPX."""
+    release = threading.Event()
+
+    def reply(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "8")
+        handler.end_headers()
+        release.wait(5)
+
+    try:
+        with (
+            local_server(reply) as url,
+            sdk.EcourierClient("key", base_url=url, request_timeout=0.3) as client,
+            client.documents.content_as_xml("document") as stream,
+        ):
+            started = time.monotonic()
+            with pytest.raises(httpx.ReadTimeout):
+                next(stream)
+            assert time.monotonic() - started < 2
+    finally:
+        release.set()
 
 
 @pytest.mark.parametrize("raw", [False, True])
