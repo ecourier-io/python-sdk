@@ -98,6 +98,8 @@ List methods return a lazy paginator. Iteration and `items()` request each page 
 
 A participant is a company's electronic address on a network. Registration uses the company ID, identifier scheme and channels. Lookup queries the network registry for an address.
 
+A lookup returns the participant's business card from the network's directory, and the document types it has registered, each with the profiles it accepts them with. `supported` on a profile says whether eCourier can send and receive documents with it. A participant can be registered without a business card. Its `entity_name`, `registration_date` and `org_no` are then `None`, and `websites` and `contacts` have no items, while `document_types` still lists what it can receive. `org_no` is also `None` when the business card has none, which is usual on Peppol. A participant that is not registered on the network raises `NotFoundError`.
+
 ```python
 def register_participant(client: ec.EcourierClient, company_id: str) -> ec.ParticipantData:
     """Register an electronic address for a company."""
@@ -133,7 +135,13 @@ def remove_participant(client: ec.EcourierClient, participant_id: str) -> None:
 def lookup(client: ec.EcourierClient, address: str) -> None:
     """Read typed details or inspect the registry's original response."""
     entry = client.lookup.find_participant(ec.Channel.PEPPOL, ec.IdentifierScheme.GLN, address)
-    print(entry.entity_name)
+    print(entry.entity_name, entry.org_no, entry.websites)
+    for contact in entry.contacts:
+        print(contact.type, contact.name, contact.phone_number, contact.email)
+    for document_type in entry.document_types:
+        print(document_type.type, document_type.name)
+        for profile in document_type.profiles:
+            print(profile.name, profile.supported)
     response = client.lookup.get(ec.Channel.PEPPOL, ec.IdentifierScheme.GLN, address)
     try:
         print(response.read())
@@ -261,9 +269,16 @@ An API error carries `message`, `status`, `error_code` and the HTTP `response`. 
 | 410 | `GoneError` |
 | 422 | `ValidationError` |
 | 424 | `FailedDependencyError` |
+| 429 | `RateLimitExceededError` |
 | Other unsuccessful status | `EcourierError` |
 
-Catch `EcourierError` to handle all API errors. Transport failures raise `NetworkError` with the underlying exception in `__cause__`, and the class of that exception at the end of the message, such as `ConnectError` or `ReadTimeout`. A call on a client that is closed raises `RuntimeError`. An unreadable successful response raises `InvalidResponseError`, and a missing required field raises `MissingResponseFieldError` with `data_class` and `field`. An argument the client cannot send raises `ValueError`, and so does a key or a timeout it cannot use. Its message says which argument, and never what it held. For a value in a model that is not JSON, it names the field by its path, such as `document.lines[0].quantity`.
+Catch `EcourierError` to handle all API errors. Transport failures raise `NetworkError` with the underlying exception in `__cause__`, and the class of that exception at the end of the message, such as `ConnectError` or `ReadTimeout`. A call on a client that is closed raises `RuntimeError`.
+
+The API limits how many requests a team can make in a minute, and answers 429 above the limit. The client does not send the request again. It raises `RateLimitExceededError`, whose `error_code` is `Api.RateLimitExceeded`: wait `retry_after` seconds before trying again. The error also has `limit`, the requests allowed in a minute, `remaining`, the requests left in the current minute, and `resets_at`, the time the limit resets as a `datetime` in UTC. Each is read from a header of the response, and is `None` when the response has no such header, or one that is not a whole number.
+
+A successful response that the client cannot read raises `UnexpectedResponseError`, which has the HTTP `response`: its body is not JSON, or not a JSON object. Two errors extend it, so catching it catches all three. `MissingResponseFieldError` is for a required field that is missing, and `InvalidResponseFieldError` for a value that a field cannot hold, such as a number where the API has a string. Each names the model and the field as `data_class` and `field`. None of the three is an `EcourierError`, since the request succeeded.
+
+An argument the client cannot send raises `ValueError`, and so does a key or a timeout it cannot use. Its message says which argument, and never what it held. For a value in a model that is not JSON, it names the field by its path, such as `document.lines[0].quantity`, and so it does for text that is not well-formed Unicode: a string with half of a surrogate pair. `None` for a parameter that needs a value raises `TypeError`.
 
 A download stream and the response of a raw `get` method or of `request` are returned before their bodies are read. A connection that fails while you read one raises HTTPX's own exception, such as `httpx.RemoteProtocolError`, and not `NetworkError`. Every error can be pickled and copied, so it can cross to another process.
 
@@ -276,6 +291,12 @@ def find_or_report(client: ec.EcourierClient, company_id: str) -> ec.CompanyData
         return None
     except ec.ValidationError as exc:
         print(exc.status, exc.error_code, exc.errors)
+        raise
+    except ec.RateLimitExceededError as exc:
+        print(exc.retry_after, exc.limit, exc.remaining, exc.resets_at)
+        raise
+    except ec.UnexpectedResponseError as exc:
+        print(exc.message, exc.response.status_code)
         raise
 ```
 

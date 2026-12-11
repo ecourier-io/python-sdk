@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 import httpx
 
 from ._json import loads
-from ._writing import UNDEFINED, JsonValue, Undefined, encode_json
+from ._writing import UNDEFINED, JsonValue, Undefined, encode_json, required, text
 from .errors import (
     AuthenticationError,
     BadRequestError,
@@ -24,6 +24,7 @@ from .errors import (
     NetworkError,
     NotFoundError,
     PaymentRequiredError,
+    RateLimitExceededError,
     ValidationError,
 )
 
@@ -35,6 +36,7 @@ _STATUS = {
     404: NotFoundError,
     410: GoneError,
     424: FailedDependencyError,
+    429: RateLimitExceededError,
 }
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _UNSENDABLE = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")
@@ -55,9 +57,9 @@ def segment(value: str, parameter: str) -> str:
         value: Identifier the caller supplied.
         parameter: Name of the caller's parameter, for the message of a refusal.
     """
-    if value in ("", ".", ".."):
+    if required(value, parameter) in ("", ".", ".."):
         raise ValueError(f"Expected {parameter} as an identifier that is not empty, '.' or '..'.")
-    return quote(value, safe="")
+    return quote(text(value, parameter), safe="")
 
 
 def _loopback(host: str) -> bool:
@@ -290,8 +292,9 @@ class Transport:
         body: bytes | None,
     ) -> httpx.Response:
         """Send a caller-defined request within the configured base path."""
-        if not _TOKEN.fullmatch(method):
+        if not _TOKEN.fullmatch(required(method, "method")):
             raise ValueError("Expected method as an HTTP token.")
+        required(path, "path")
         if json is not UNDEFINED and body is not None:
             raise ValueError("Expected json or body, and not both.")
         bare, params = _joined_query(path, query)
@@ -319,11 +322,13 @@ class Transport:
                 value in it has its path from there. Empty where the arguments are the body's
                 members, which then start the path.
         """
+        # A model that is None would be sent as the body null.
+        given = required(value, argument) if argument else value
         return self.send(
             method,
             path,
             headers={"Content-Type": "application/json"},
-            body=encode_json(value, model, argument),
+            body=encode_json(given, model, argument),
         )
 
     def send(

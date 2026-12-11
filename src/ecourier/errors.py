@@ -1,16 +1,43 @@
 """Exceptions raised by the client."""
 
+import re
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 import httpx
 
 _Error = TypeVar("_Error", bound=Exception)
+_DIGITS = re.compile(r"[0-9]+")
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _restore(kind: type[_Error], args: tuple[object, ...], members: dict[str, object]) -> _Error:
     error = kind.__new__(kind, *args)
     vars(error).update(members)
     return error
+
+
+def _whole_number(response: httpx.Response, header: str) -> int | None:
+    """Read a header that holds a whole number, written in digits alone."""
+    value = response.headers.get(header)
+    if value is None or not _DIGITS.fullmatch(value):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        # Python refuses to read a number of several thousand digits.
+        return None
+
+
+def _instant(seconds: int | None) -> datetime | None:
+    """Read whole seconds since 1970 as a point in time."""
+    if seconds is None:
+        return None
+    try:
+        return _EPOCH + timedelta(seconds=seconds)
+    except OverflowError:
+        # A time after the year 9999, which a datetime does not hold.
+        return None
 
 
 class _MessageError(Exception):
@@ -128,9 +155,48 @@ class ValidationError(EcourierError):
 class FailedDependencyError(EcourierError):
     """An upstream dependency could not complete the request (424).
 
-    A lookup answers it when the lookup service of the network could not be reached, or gave an
-    invalid answer. Try again later.
+    A lookup answers it when the network's lookup service could not be reached, or gave an invalid
+    answer. Try again later.
     """
+
+
+class RateLimitExceededError(EcourierError):
+    """The team sent more requests in a minute than its rate limit allows (429).
+
+    Slow down, or use webhooks instead of polling. The client does not send the request again:
+    wait retry_after seconds before you do.
+
+    Each member is read from a header of the response. It is None when the response has no such
+    header, or one whose value is not a whole number written in digits.
+    """
+
+    retry_after: int | None
+    """Seconds until a request is accepted again, from the Retry-After header.
+
+    None also where the header holds a date, which the API does not send: read it from response.
+    """
+    limit: int | None
+    """Requests allowed per minute, from the X-RateLimit-Limit header."""
+    remaining: int | None
+    """Requests left in the current minute, from the X-RateLimit-Remaining header."""
+    resets_at: datetime | None
+    """When the limit resets, in UTC, from the X-RateLimit-Reset header."""
+
+    def __init__(
+        self, message: str, *, response: httpx.Response, error_code: str | None = None
+    ) -> None:
+        """Keep the API response, and read what its rate limit headers say.
+
+        Args:
+            message: Text shown by str() and exception logging.
+            response: HTTP response from which the status and the four members are read.
+            error_code: Optional machine-readable API code.
+        """
+        super().__init__(message, response=response, error_code=error_code)
+        self.retry_after = _whole_number(response, "Retry-After")
+        self.limit = _whole_number(response, "X-RateLimit-Limit")
+        self.remaining = _whole_number(response, "X-RateLimit-Remaining")
+        self.resets_at = _instant(_whole_number(response, "X-RateLimit-Reset"))
 
 
 class NetworkError(_MessageError):
@@ -140,14 +206,20 @@ class NetworkError(_MessageError):
     """
 
 
-class InvalidResponseError(_MessageError):
-    """The successful HTTP response could not be decoded."""
+class UnexpectedResponseError(_MessageError):
+    """A successful response could not be read as the type its method returns.
+
+    Its body is not JSON, or not a JSON object. MissingResponseFieldError and
+    InvalidResponseFieldError extend it, so catching it catches every response the client could
+    not read. The request succeeded, so it is not an EcourierError. The error of the JSON parser
+    is its __cause__, where there is one.
+    """
 
     response: httpx.Response
     """Response with its original body available for inspection."""
 
     def __init__(self, message: str, *, response: httpx.Response) -> None:
-        """Keep the response that could not be decoded.
+        """Keep the response that could not be read.
 
         Args:
             message: Text shown by str() and exception logging.
@@ -157,8 +229,8 @@ class InvalidResponseError(_MessageError):
         self.response = response
 
 
-class MissingResponseFieldError(_MessageError):
-    """A required field was absent from a successful response."""
+class MissingResponseFieldError(UnexpectedResponseError):
+    """A required field was absent from a successful response, or was null."""
 
     data_class: str
     """Name of the model whose required field was missing. Page, for a page of a list."""
@@ -167,13 +239,41 @@ class MissingResponseFieldError(_MessageError):
     meta.last_page.
     """
 
-    def __init__(self, data_class: str, field: str) -> None:
-        """Identify the model and missing wire field.
+    def __init__(self, data_class: str, field: str, *, response: httpx.Response) -> None:
+        """Identify the model and missing wire field, and keep the response.
 
         Args:
             data_class: Public model or page name.
             field: Wire name of the missing field.
+            response: Original successful HTTP response.
         """
-        super().__init__(f"Missing {data_class} field {field}.")
+        super().__init__(f"Missing {data_class} field {field}.", response=response)
+        self.data_class = data_class
+        self.field = field
+
+
+class InvalidResponseFieldError(UnexpectedResponseError):
+    """A field of a successful response had a value that its type cannot hold.
+
+    A number where the API has a string, or a timestamp that cannot be read. The message names the
+    model and the field, and does not have the value in it.
+    """
+
+    data_class: str
+    """Name of the model whose field had the value. Page, for a page of a list."""
+    field: str
+    """Name of the field as the API has it. For a page, its place in the response, such as
+    meta.last_page. For an item of the wrong type in a list, the name of the list.
+    """
+
+    def __init__(self, data_class: str, field: str, *, response: httpx.Response) -> None:
+        """Identify the model and wire field, and keep the response.
+
+        Args:
+            data_class: Public model or page name.
+            field: Wire name of the field with the value.
+            response: Original successful HTTP response.
+        """
+        super().__init__(f"Invalid value in {data_class} field {field}.", response=response)
         self.data_class = data_class
         self.field = field

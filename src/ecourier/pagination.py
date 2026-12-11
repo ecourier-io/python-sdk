@@ -4,11 +4,40 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
-from ._reading import read_json, read_model
+import httpx
+
+from ._reading import decode, read_json
 from ._transport import Transport
-from .errors import InvalidResponseError, MissingResponseFieldError
+from ._writing import JsonValue
+from .errors import (
+    InvalidResponseFieldError,
+    MissingResponseFieldError,
+    UnexpectedResponseError,
+)
 
 _Item = TypeVar("_Item")
+_Part = TypeVar("_Part")
+
+
+def _part(
+    holder: dict[str, JsonValue], key: str, kind: type[_Part], field: str, response: httpx.Response
+) -> _Part:
+    """Read a part of a page that the page has to have, as the type it has to be.
+
+    Args:
+        holder: The page, or its meta.
+        key: The name of the part in the holder.
+        kind: The type of the part.
+        field: The place of the part in the response, which an error names.
+        response: The HTTP response the page is from, which an error keeps.
+    """
+    value = holder.get(key)
+    if value is None:
+        raise MissingResponseFieldError("Page", field, response=response)
+    # A boolean is an int to Python, and no count.
+    if isinstance(value, bool) or not isinstance(value, kind):
+        raise InvalidResponseFieldError("Page", field, response=response)
+    return value
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,23 +84,19 @@ class EcourierPaginator(Generic[_Item]):
         response = self._transport.send(
             "GET", self._path, query={**self._query, "page": str(number)}
         )
-        data = read_json(response)
-        if not isinstance(data, dict):
-            raise InvalidResponseError("Expected a page object.", response=response)
-        for key in ("data", "meta"):
-            if data.get(key) is None:
-                raise MissingResponseFieldError("Page", key)
-        if not isinstance(data["data"], list) or not isinstance(data["meta"], dict):
-            raise InvalidResponseError("Invalid page data or meta.", response=response)
-        meta: dict[str, int] = {}
-        for key in counts:
-            count = data["meta"].get(key)
-            if count is None:
-                raise MissingResponseFieldError("Page", f"meta.{key}")
-            if type(count) is not int:
-                raise InvalidResponseError(f"Invalid meta.{key}.", response=response)
-            meta[key] = count
-        return [read_model(self._model, item, response) for item in data["data"]], meta
+        page = read_json(response)
+        if not isinstance(page, dict):
+            raise UnexpectedResponseError("The response is not a JSON object.", response=response)
+        data = _part(page, "data", list, "data", response)
+        meta = _part(page, "meta", dict, "meta", response)
+        numbers = {key: _part(meta, key, int, f"meta.{key}", response) for key in counts}
+        return [self._item(item, response) for item in data], numbers
+
+    def _item(self, item: JsonValue, response: httpx.Response) -> _Item:
+        if not isinstance(item, dict):
+            # An item of the wrong type is the list's, as in any other list of a response.
+            raise InvalidResponseFieldError("Page", "data", response=response)
+        return decode(self._model, item, response)
 
     def items(self) -> Iterator[_Item]:
         """Return an iterator over every item of every page, fetching each page when it is reached.

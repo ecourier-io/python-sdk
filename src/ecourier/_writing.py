@@ -1,19 +1,33 @@
 """Represent omission and encode public request values."""
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import Field, fields, is_dataclass
 from datetime import date
 from enum import Enum
 from functools import cache
 from math import isfinite
-from typing import TYPE_CHECKING, Final, TypeAlias, get_args, get_origin, get_type_hints
+from typing import (
+    TYPE_CHECKING,
+    Final,
+    TypeAlias,
+    TypeVar,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
 JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
 """A JSON scalar, array, or object."""
+
+_Given = TypeVar("_Given")
+# Half of a surrogate pair. A Python string holds a character beyond the first 65,536 as one code
+# point, so a surrogate in one stands alone, and no encoding of Unicode can carry it.
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class Undefined(Enum):
@@ -45,6 +59,34 @@ def wire_name(member: Field[object]) -> str:
     """
     name: str = member.metadata.get("wire", member.name)
     return name
+
+
+def required(value: _Given, parameter: str) -> _Given:
+    """Return the value of a parameter that needs one, refusing None.
+
+    Type hints are not enforced, so None can arrive for any parameter. It would be sent as the
+    path None or as the body null, or fail somewhere inside the client.
+
+    Args:
+        value: What the caller supplied.
+        parameter: Name of the caller's parameter, for the message of a refusal.
+    """
+    if value is None:
+        raise TypeError(f"Expected {parameter}, and not None.")
+    return value
+
+
+def text(value: str, where: str) -> str:
+    """Return text that a request carries unchanged, refusing text that no request can.
+
+    Args:
+        value: What the caller supplied.
+        where: Path of the value from the caller's argument, for the message of a refusal.
+    """
+    if _SURROGATE.search(value):
+        # The message names the field. The text itself can be a secret.
+        raise ValueError(f"{where} holds text with half of a surrogate pair, which cannot be sent.")
+    return value
 
 
 def filters(
@@ -92,7 +134,7 @@ def _members(value: dict[object, object], where: str) -> dict[str, JsonValue]:
     for key, each in value.items():
         if not isinstance(key, str):
             raise _refusal(where, "a dict with a key that is not a string")
-        result[key] = model_value(each, None, f"{where}.{key}" if where else key)
+        result[text(key, where)] = model_value(each, None, f"{where}.{key}" if where else key)
     return result
 
 
@@ -108,7 +150,9 @@ def model_value(value: object, annotation: object = None, where: str = "") -> Js
     declared = (annotation, *get_args(annotation))
     if type(value) is date and date in declared:
         return value.isoformat()
-    if value is None or isinstance(value, (str, bool, int)):
+    if isinstance(value, str):
+        return text(value, where)
+    if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
         # The encoder refuses NaN and the infinities too, but no longer knows where they were.

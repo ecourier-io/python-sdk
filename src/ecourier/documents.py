@@ -7,7 +7,7 @@ import httpx
 
 from ._reading import read
 from ._transport import EcourierStream, Transport, segment
-from ._writing import filters
+from ._writing import filters, required
 from .document_models import DocumentData, DocumentListItemData, SendDocumentData
 from .enums import Channel, Direction, DocumentStatus, IdentifierScheme, Locale
 from .invoice_models import InvoiceDocumentData
@@ -108,7 +108,9 @@ class DocumentsResource:
         Returns:
             SendDocumentData, with the id of the document that was created.
         """
-        body = _SendJsonBody(channel=channel, document=document)
+        body = _SendJsonBody(
+            channel=required(channel, "channel"), document=required(document, "document")
+        )
         return read(
             SendDocumentData,
             self._transport.send_json("POST", "documents/json", body, _SendJsonBody),
@@ -143,15 +145,17 @@ class DocumentsResource:
         """
         headers = {
             "Content-Type": "application/xml",
-            "Ecourier-Channel": channel,
-            "Ecourier-Sender-Scheme": sender_scheme,
-            "Ecourier-Sender-Id": sender_id,
-            "Ecourier-Recipient-Scheme": recipient_scheme,
-            "Ecourier-Recipient-Id": recipient_id,
+            "Ecourier-Channel": required(channel, "channel"),
+            "Ecourier-Sender-Scheme": required(sender_scheme, "sender_scheme"),
+            "Ecourier-Sender-Id": required(sender_id, "sender_id"),
+            "Ecourier-Recipient-Scheme": required(recipient_scheme, "recipient_scheme"),
+            "Ecourier-Recipient-Id": required(recipient_id, "recipient_id"),
         }
         return read(
             SendDocumentData,
-            self._transport.send("POST", "documents/xml", headers=headers, body=xml),
+            self._transport.send(
+                "POST", "documents/xml", headers=headers, body=required(xml, "xml")
+            ),
         )
 
     def content_as_xml(self, document: str) -> EcourierStream:
@@ -187,7 +191,8 @@ class DocumentsResource:
         Raises:
             GoneError: The document's XML is no longer stored (410).
             ValidationError: The document type has no rendering (only invoices and credit notes
-                do), or the document cannot be rendered (422).
+                do, except XRechnung Extension documents), or the document cannot be rendered
+                (422).
         """
         return EcourierStream(
             self._transport.send(
@@ -215,7 +220,8 @@ class DocumentsResource:
         Raises:
             GoneError: The document's XML is no longer stored (410).
             ValidationError: The document type has no rendering (only invoices and credit notes
-                do), or the document cannot be rendered (422).
+                do, except XRechnung Extension documents), or the document cannot be rendered
+                (422).
         """
         return EcourierStream(
             self._transport.send(

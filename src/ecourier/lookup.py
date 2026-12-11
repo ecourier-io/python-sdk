@@ -31,6 +31,10 @@ class LookupResource:
     ) -> ParticipantLookupData:
         """Lookup a participant by channel, scheme, and ID.
 
+        The result has its business card from the network's directory, and the document types and
+        profiles it can receive. A participant can be registered on the network without a business
+        card, in which case the business card fields are None.
+
         Args:
             channel: The channel to look the participant up on.
             scheme: The participant identifier scheme.
