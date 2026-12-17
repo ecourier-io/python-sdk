@@ -18,6 +18,7 @@ from .document_models import DocumentAttemptData as DocumentAttemptData
 from .document_models import DocumentCompanyData as DocumentCompanyData
 from .document_models import DocumentData as DocumentData
 from .document_models import DocumentListItemData as DocumentListItemData
+from .document_models import DocumentListUblData as DocumentListUblData
 from .document_models import DocumentParticipantData as DocumentParticipantData
 from .document_models import DocumentUblData as DocumentUblData
 from .document_models import DocumentValidationData as DocumentValidationData
@@ -106,6 +107,7 @@ __all__ = [
     "DocumentCompanyData",
     "DocumentData",
     "DocumentListItemData",
+    "DocumentListUblData",
     "DocumentParticipantData",
     "DocumentStatus",
     "DocumentType",

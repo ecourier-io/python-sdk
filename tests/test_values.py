@@ -111,6 +111,17 @@ def test_reset_time_a_datetime_cannot_hold_is_empty(seconds: str) -> None:
     assert sdk.RateLimitExceededError("slow down", response=response).resets_at is None
 
 
+@pytest.mark.parametrize("seconds", ["253402300799", "253402300800"])
+def test_rate_limit_reset_boundary(seconds: str) -> None:
+    """Only the out-of-range reset time is omitted."""
+    response = httpx.Response(429, headers={"X-RateLimit-Reset": seconds, "Retry-After": "2"})
+    error = sdk.RateLimitExceededError("slow down", response=response)
+    expected = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC) if seconds == "253402300799" else None
+    assert error.resets_at == expected
+    assert error.retry_after == 2
+    assert error.response.headers["X-RateLimit-Reset"] == seconds
+
+
 def test_caller_can_construct_an_unexpected_response_error() -> None:
     """An UnexpectedResponseError made by a caller has the message and response it was given."""
     response = httpx.Response(200)

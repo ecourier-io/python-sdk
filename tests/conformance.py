@@ -6,7 +6,7 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import is_dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from itertools import islice
 from pathlib import Path
@@ -111,6 +111,8 @@ def _instance_argument(hint: type[object], value: object, files: Path) -> object
             return hint(value)
         except ValueError:
             return value
+    if hint is datetime and isinstance(value, str):
+        return datetime.fromisoformat(value)
     if hint is date and isinstance(value, str):
         return date.fromisoformat(value)
     if is_dataclass(hint) and isinstance(value, dict):

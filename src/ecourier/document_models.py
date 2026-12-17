@@ -146,6 +146,16 @@ class DocumentData:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DocumentListUblData:
+    """Identifiers extracted from a listed document."""
+
+    id: str | None
+    """Business document number, if present."""
+    uuid: str | None
+    """Business document UUID, if present."""
+
+
+@dataclass(frozen=True, kw_only=True)
 class DocumentListItemData:
     """A document as a list of documents has it."""
 
@@ -163,6 +173,8 @@ class DocumentListItemData:
     """When the document was created, in UTC with whole seconds."""
     company: DocumentCompanyData | None
     """The company associated with the document - either as a sender or recipient."""
+    ubl: DocumentListUblData
+    """Identifiers in the business document."""
     web_url: str
     """URL to open this document in the eCourier web portal."""
 

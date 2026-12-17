@@ -134,7 +134,9 @@ def _members(value: dict[object, object], where: str) -> dict[str, JsonValue]:
     for key, each in value.items():
         if not isinstance(key, str):
             raise _refusal(where, "a dict with a key that is not a string")
-        result[text(key, where)] = model_value(each, None, f"{where}.{key}" if where else key)
+        result[text(key, f"A key in {where}")] = model_value(
+            each, None, f"{where}.{key}" if where else key
+        )
     return result
 
 
