@@ -151,6 +151,19 @@ def lookup(client: ec.EcourierClient, address: str) -> None:
 
 ## Sending documents
 
+Filter the list by `type`, `ubl_id` or `ubl_uuid`. Each accepts multiple values.
+Spaces, commas and leading zeroes are part of an identifier. Each list item exposes
+`ubl.id` and `ubl.uuid` when available. The creation window includes `created_from`
+and excludes `created_to`. Use `datetime` values with a time zone for both bounds.
+The SDK converts the bounds to UTC. The API accepts up to six fractional digits.
+
+For JSON and XML sends, set `idempotency_key` to identify one submission.
+If the outcome is uncertain, repeat the same request with the same key in the same team
+and mode before expiry to get the original document ID. A different request with that
+key returns HTTP 422 (`Api.IdempotencyConflict`). Quote keys containing commas.
+The default lifetime is 24 hours. Set `idempotency_key_ttl` in seconds (86400 to 2592000).
+The SDK does not retry automatically. A send without a key or after expiry can create a duplicate.
+
 Pass a typed invoice or credit note to `send_json`, or supply the original bytes and network addresses to `send_xml`. Each call returns an eCourier document ID. Sending the same document twice can create two deliveries.
 
 ```python

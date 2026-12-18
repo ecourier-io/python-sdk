@@ -309,7 +309,14 @@ class Transport:
         )
 
     def send_json(
-        self, method: str, path: str, value: object, model: object = None, argument: str = ""
+        self,
+        method: str,
+        path: str,
+        value: object,
+        model: object = None,
+        argument: str = "",
+        *,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """Send a value as a JSON body, reading it as the given model where one is named.
 
@@ -321,13 +328,14 @@ class Transport:
             argument: Name of the caller's argument that the model is, so that a refusal of a
                 value in it has its path from there. Empty where the arguments are the body's
                 members, which then start the path.
+            headers: Additional submission headers.
         """
         # A model that is None would be sent as the body null.
         given = required(value, argument) if argument else value
         return self.send(
             method,
             path,
-            headers={"Content-Type": "application/json"},
+            headers={**(headers or {}), "Content-Type": "application/json"},
             body=encode_json(given, model, argument),
         )
 

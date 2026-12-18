@@ -2,6 +2,7 @@
 
 import builtins
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import httpx
 
@@ -9,7 +10,7 @@ from ._reading import read
 from ._transport import EcourierStream, Transport, segment
 from ._writing import filters, required
 from .document_models import DocumentData, DocumentListItemData, SendDocumentData
-from .enums import Channel, Direction, DocumentStatus, IdentifierScheme, Locale
+from .enums import Channel, Direction, DocumentStatus, DocumentType, IdentifierScheme, Locale
 from .invoice_models import InvoiceDocumentData
 from .pagination import EcourierPaginator
 
@@ -20,6 +21,22 @@ class _SendJsonBody:
 
     channel: Channel | str
     document: InvoiceDocumentData
+
+
+def _submission_headers(key: str | None, ttl: int | None) -> dict[str, str]:
+    headers = {}
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    if ttl is not None:
+        headers["Idempotency-Key-TTL"] = str(ttl)
+    return headers
+
+
+def _utc(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("A creation timestamp needs a time zone.")
+    stamp = value.astimezone(UTC).isoformat(timespec="microseconds")
+    return stamp.removesuffix("+00:00").rstrip("0").rstrip(".") + "Z"
 
 
 class DocumentsResource:
@@ -45,6 +62,11 @@ class DocumentsResource:
         company_id: str | builtins.list[str] | None = None,
         direction: Direction | str | builtins.list[Direction | str] | None = None,
         per_page: int = 25,
+        type: DocumentType | str | builtins.list[DocumentType | str] | None = None,
+        ubl_id: str | builtins.list[str] | None = None,
+        ubl_uuid: str | builtins.list[str] | None = None,
+        created_from: datetime | None = None,
+        created_to: datetime | None = None,
     ) -> EcourierPaginator[DocumentListItemData]:
         """List documents. No request is made until the returned paginator is used.
 
@@ -57,14 +79,30 @@ class DocumentsResource:
             company_id: Exact match on company ID.
             direction: Match any of the given directions.
             per_page: How many results to return per page, from 1 to 100.
+            type: Business document types to include.
+            ubl_id: Exact business document numbers.
+            ubl_uuid: Exact business document UUIDs.
+            created_from: Inclusive creation time with time zone.
+            created_to: Exclusive creation time with time zone.
 
         Returns:
             An EcourierPaginator of DocumentListItemData. Iterate over it for every document, or
             call its page(number) for one page.
         """
         query = filters(
-            per_page, status=status, channel=channel, company_id=company_id, direction=direction
+            per_page,
+            status=status,
+            channel=channel,
+            company_id=company_id,
+            direction=direction,
+            type=type,
+            ubl_id=ubl_id,
+            ubl_uuid=ubl_uuid,
         )
+        if created_from is not None:
+            query["filter[created_from]"] = _utc(created_from)
+        if created_to is not None:
+            query["filter[created_to]"] = _utc(created_to)
         return EcourierPaginator(self._transport, "documents", query, DocumentListItemData)
 
     def find(self, document: str) -> DocumentData:
@@ -95,7 +133,14 @@ class DocumentsResource:
         """
         return self._transport.send("GET", f"documents/{segment(document, 'document')}", raw=True)
 
-    def send_json(self, channel: Channel | str, document: InvoiceDocumentData) -> SendDocumentData:
+    def send_json(
+        self,
+        channel: Channel | str,
+        document: InvoiceDocumentData,
+        *,
+        idempotency_key: str | None = None,
+        idempotency_key_ttl: int | None = None,
+    ) -> SendDocumentData:
         """Send your invoices and credit notes as simplified JSON.
 
         eCourier converts it to the appropriate XML schema for the selected channel, so you only
@@ -104,6 +149,8 @@ class DocumentsResource:
         Args:
             channel: The channel to send the document via.
             document: The invoice or credit note document to send.
+            idempotency_key: Key for repeating the same submission.
+            idempotency_key_ttl: Key lifetime in seconds.
 
         Returns:
             SendDocumentData, with the id of the document that was created.
@@ -113,7 +160,13 @@ class DocumentsResource:
         )
         return read(
             SendDocumentData,
-            self._transport.send_json("POST", "documents/json", body, _SendJsonBody),
+            self._transport.send_json(
+                "POST",
+                "documents/json",
+                body,
+                _SendJsonBody,
+                headers=_submission_headers(idempotency_key, idempotency_key_ttl),
+            ),
         )
 
     def send_xml(
@@ -124,6 +177,9 @@ class DocumentsResource:
         sender_id: str,
         recipient_scheme: IdentifierScheme | str,
         recipient_id: str,
+        *,
+        idempotency_key: str | None = None,
+        idempotency_key_ttl: int | None = None,
     ) -> SendDocumentData:
         """Send your document as raw XML and maintain full control over the XML.
 
@@ -139,11 +195,14 @@ class DocumentsResource:
             sender_id: The sender identifier within the given scheme.
             recipient_scheme: The identifier scheme for the recipient.
             recipient_id: The recipient identifier within the given scheme.
+            idempotency_key: Key for repeating the same submission.
+            idempotency_key_ttl: Key lifetime in seconds.
 
         Returns:
             SendDocumentData, with the id of the document that was created.
         """
         headers = {
+            **_submission_headers(idempotency_key, idempotency_key_ttl),
             "Content-Type": "application/xml",
             "Ecourier-Channel": required(channel, "channel"),
             "Ecourier-Sender-Scheme": required(sender_scheme, "sender_scheme"),

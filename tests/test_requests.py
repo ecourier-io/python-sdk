@@ -224,3 +224,25 @@ def test_none_for_a_parameter_that_needs_a_value_is_refused(
     """None for a parameter that needs a value raises TypeError naming it, and nothing is sent."""
     with client_that_sends_nothing() as client, pytest.raises(TypeError, match="and not None"):
         call(client)
+
+
+def test_custom_json_unicode() -> None:
+    """Reject malformed text before sending and preserve valid keys and values."""
+    with client_that_sends_nothing() as client:
+        for value, path in [
+            (_ILL_FORMED, "json"),
+            ({"rows": [_ILL_FORMED]}, "json.rows[0]"),
+            ({"rows": [{_ILL_FORMED: 1}]}, "A key in json.rows[0]"),
+        ]:
+            with pytest.raises(ValueError) as error:
+                client.request("POST", "/x", json=cast(sdk.JsonValue, value))
+            assert str(error.value).startswith(path + " holds")
+            assert "zq-refused" not in str(error.value)
+    _, body = sent(lambda client: client.request("POST", "/x", json={_TEXT: _TEXT}))
+    assert json.loads(body) == {_TEXT: _TEXT}
+
+
+def test_invalid_idempotency_key_is_rejected_before_sending() -> None:
+    """An idempotency key cannot inject a header."""
+    with client_that_sends_nothing() as client, pytest.raises(ValueError, match="Idempotency-Key"):
+        client.documents.send_xml(b"xml", "Peppol", "GLN", "1", "GLN", "2", idempotency_key="a\nb")
